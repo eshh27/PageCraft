@@ -1,41 +1,69 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Sidebar from "../components/dashboard/Sidebar";
 import Topbar from "../components/dashboard/Topbar";
+import { DEFAULT_SETTINGS } from "../utils/portfolioStore";
 import {
-  clearAllPortfolios,
-  DEFAULT_SETTINGS,
-  getPortfolios,
-  getSettings,
-  saveSettings,
-} from "../utils/portfolioStore";
+  deleteAllPortfoliosApi,
+  fetchPortfolios,
+  fetchSettingsApi,
+  saveSettingsApi,
+} from "../services/portfolioApi";
 import "../styles/dashboard/Settings.css";
 
 function Settings({ setPage, onPortfoliosChange }) {
-  const [form, setForm] = useState(() => getSettings());
+  const [form, setForm] = useState({ ...DEFAULT_SETTINGS });
   const [savedNotice, setSavedNotice] = useState("");
-  const [portfolioCount, setPortfolioCount] = useState(
-    () => getPortfolios().length
-  );
+  const [portfolios, setPortfolios] = useState([]);
+  const [portfolioCount, setPortfolioCount] = useState(0);
+
+  useEffect(() => {
+    fetchSettingsApi()
+      .then((data) => {
+        setForm({ ...DEFAULT_SETTINGS, ...data });
+      })
+      .catch((error) => {
+        console.error("Failed to load settings from MongoDB:", error);
+      });
+
+    fetchPortfolios()
+      .then((list) => {
+        setPortfolios(list);
+        setPortfolioCount(list.length);
+      })
+      .catch((error) => {
+        console.error("Failed to load portfolios count:", error);
+      });
+  }, []);
 
   const updateField = (key, value) => {
     setForm((prev) => ({ ...prev, [key]: value }));
     if (savedNotice) setSavedNotice("");
   };
 
-  const handleSave = (e) => {
+  const handleSave = async (e) => {
     e.preventDefault();
-    saveSettings(form);
-    setSavedNotice("Settings saved.");
+    try {
+      const saved = await saveSettingsApi(form);
+      setForm({ ...DEFAULT_SETTINGS, ...saved });
+      setSavedNotice("Settings saved to MongoDB.");
+    } catch (error) {
+      console.error("Failed to save settings:", error);
+      setSavedNotice("Failed to save settings.");
+    }
   };
 
-  const handleResetDefaults = () => {
-    const reset = saveSettings({ ...DEFAULT_SETTINGS });
-    setForm(reset);
-    setSavedNotice("Reset to default preferences.");
+  const handleResetDefaults = async () => {
+    try {
+      const reset = await saveSettingsApi({ ...DEFAULT_SETTINGS });
+      setForm({ ...DEFAULT_SETTINGS, ...reset });
+      setSavedNotice("Reset to default preferences.");
+    } catch (error) {
+      console.error("Failed to reset settings:", error);
+      setSavedNotice("Failed to reset settings.");
+    }
   };
 
   const handleExportJson = () => {
-    const portfolios = getPortfolios();
     const blob = new Blob([JSON.stringify(portfolios, null, 2)], {
       type: "application/json",
     });
@@ -47,19 +75,25 @@ function Settings({ setPage, onPortfoliosChange }) {
     URL.revokeObjectURL(url);
   };
 
-  const handleClearPortfolios = () => {
+  const handleClearPortfolios = async () => {
     if (portfolioCount === 0) return;
     if (
       !window.confirm(
-        `Delete all ${portfolioCount} saved portfolio(s) from this browser? This cannot be undone.`
+        `Delete all ${portfolioCount} saved portfolio(s) from MongoDB? This cannot be undone.`
       )
     ) {
       return;
     }
-    const empty = clearAllPortfolios();
-    setPortfolioCount(0);
-    onPortfoliosChange?.(empty);
-    setSavedNotice("All local portfolios cleared.");
+    try {
+      await deleteAllPortfoliosApi();
+      setPortfolios([]);
+      setPortfolioCount(0);
+      onPortfoliosChange?.([]);
+      setSavedNotice("All portfolios cleared.");
+    } catch (error) {
+      console.error("Failed to clear portfolios:", error);
+      setSavedNotice("Failed to clear portfolios.");
+    }
   };
 
   return (

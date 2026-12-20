@@ -1,48 +1,37 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, Circle, Eye, FileText, Rocket, Trash2 } from "lucide-react";
 import BrandLogo from "../components/BrandLogo";
+import { deletePortfolioApi, fetchPortfolios } from "../services/portfolioApi";
 
 function PublishedPortfolios() {
   const [portfolios, setPortfolios] = useState([]);
 
   useEffect(() => {
-    const raw = localStorage.getItem("publishedPortfolios");
-    if (raw) {
-      try {
-        const data = JSON.parse(raw);
-        // Sort newest first
-        setPortfolios([...data].reverse());
-      } catch {
+    fetchPortfolios()
+      .then((data) => {
+        const publishedOnly = data.filter((p) => p.published || p.status === "Published");
+        setPortfolios(publishedOnly);
+      })
+      .catch((error) => {
+        console.error("Failed to load published portfolios:", error);
         setPortfolios([]);
-      }
-    }
+      });
   }, []);
 
-  const handleDelete = (id) => {
-    const raw = localStorage.getItem("publishedPortfolios");
-    if (!raw) return;
+  const handleDelete = async (id) => {
     try {
-      const data = JSON.parse(raw);
-      const updated = data.filter((p) => p.id !== id);
-      localStorage.setItem("publishedPortfolios", JSON.stringify(updated));
-      setPortfolios([...updated].reverse());
-    } catch {
-      /* noop */
+      await deletePortfolioApi(id);
+      setPortfolios((prev) => prev.filter((p) => p.id !== id));
+    } catch (error) {
+      console.error("Failed to delete published portfolio:", error);
     }
   };
 
   const handleView = (portfolio) => {
-    // Store selected portfolio as fallback and navigate to its unique URL
-    localStorage.setItem("viewPortfolioData", JSON.stringify(portfolio));
-    window.location.href = `/p/${portfolio.slug || portfolio.id}`;
+    window.location.href = `/p/${encodeURIComponent(portfolio.slug || portfolio.id)}`;
   };
 
   const handleEdit = (portfolio) => {
-    // Load this portfolio's data into the editor
-    localStorage.setItem("portfolioData", JSON.stringify(portfolio));
-    if (portfolio.preview) {
-      localStorage.setItem("portfolioPreview", portfolio.preview);
-    }
     window.location.href = `/editor?edit=true&portfolioId=${encodeURIComponent(
       portfolio.id
     )}`;

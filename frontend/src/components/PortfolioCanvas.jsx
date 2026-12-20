@@ -87,6 +87,8 @@ function PortfolioCanvas({
   previewMode,
   onDirty,
   onLoadStarter,
+  initialContent,
+  onContentChange,
 }) {
 
   // =========================
@@ -94,34 +96,18 @@ function PortfolioCanvas({
   // =========================
 
   const [profileName, setProfileName] = useState(
-    () => localStorage.getItem("profileName") || "Your Name"
+    () => initialContent?.profileName || "Your Name"
   );
 
   const [profileTitle, setProfileTitle] = useState(
-    () => localStorage.getItem("profileTitle") || "Your Professional Title"
+    () => initialContent?.profileTitle || "Your Professional Title"
   );
 
   const [profileImage, setProfileImage] = useState(
-    () => localStorage.getItem("profileImage") || null
+    () => initialContent?.profileImage || null
   );
 
   const [imageError, setImageError] = useState("");
-  
-  useEffect(() => {
-    localStorage.setItem("profileName", profileName);
-  }, [profileName]);
-
-  useEffect(() => {
-    localStorage.setItem("profileTitle", profileTitle);
-  }, [profileTitle]);
-
-  useEffect(() => {
-    if (profileImage) {
-      localStorage.setItem("profileImage", profileImage);
-    } else {
-      localStorage.removeItem("profileImage");
-    }
-  }, [profileImage]);
 
   const getInitials = (name) => {
     const words = name.trim().split(/\s+/).filter(Boolean);
@@ -177,22 +163,14 @@ function PortfolioCanvas({
   // =========================
 
   const [aboutHeading, setAboutHeading] = useState(
-    () => localStorage.getItem("aboutHeading") || "About Me"
+    () => initialContent?.aboutHeading || "About Me"
   );
 
   const [aboutText, setAboutText] = useState(
     () =>
-      localStorage.getItem("aboutText") ||
+      initialContent?.aboutText ||
       "Add a short introduction about yourself..."
   );
-
-  useEffect(() => {
-    localStorage.setItem("aboutHeading", aboutHeading);
-  }, [aboutHeading]);
-
-  useEffect(() => {
-    localStorage.setItem("aboutText", aboutText);
-  }, [aboutText]);
 
   // =========================
   // CONTACT
@@ -200,59 +178,38 @@ function PortfolioCanvas({
 
   const [contactEmail, setContactEmail] = useState(
     () =>
-      localStorage.getItem("contactEmail") ||
+      initialContent?.contactEmail ||
       "alex@example.com"
   );
 
   const [contactPhone, setContactPhone] = useState(
     () =>
-      localStorage.getItem("contactPhone") ||
+      initialContent?.contactPhone ||
       "+1 (555) 234-5678"
   );
 
   const [contactGithub, setContactGithub] = useState(
     () =>
-      localStorage.getItem("contactGithub") ||
+      initialContent?.contactGithub ||
       socialLinks?.github ||
       "github.com/username"
   );
 
   const [contactLinkedin, setContactLinkedin] = useState(
     () =>
-      localStorage.getItem("contactLinkedin") ||
+      initialContent?.contactLinkedin ||
       socialLinks?.linkedin ||
       "linkedin.com/in/username"
   );
-
-  useEffect(() => {
-    localStorage.setItem("contactEmail", contactEmail);
-  }, [contactEmail]);
-
-  useEffect(() => {
-    localStorage.setItem("contactPhone", contactPhone);
-  }, [contactPhone]);
-
-  useEffect(() => {
-    localStorage.setItem("contactGithub", contactGithub);
-  }, [contactGithub]);
-
-  useEffect(() => {
-    localStorage.setItem("contactLinkedin", contactLinkedin);
-  }, [contactLinkedin]);
 
   // =========================
   // SKILLS
   // =========================
 
   const [skills, setSkills] = useState(() => {
-    const saved = localStorage.getItem("skills");
-
-    return saved ? JSON.parse(saved) : ["Add Skill"];
+    const saved = initialContent?.skills;
+    return Array.isArray(saved) && saved.length > 0 ? saved : ["Add Skill"];
   });
-
-  useEffect(() => {
-    localStorage.setItem("skills", JSON.stringify(skills));
-  }, [skills]);
 
   const addSkill = () => {
     setSkills((currentSkills) => [
@@ -267,10 +224,10 @@ function PortfolioCanvas({
   // =========================
 
   const [projects, setProjects] = useState(() => {
-    const saved = localStorage.getItem("projects");
+    const saved = initialContent?.projects;
 
-    return saved
-      ? JSON.parse(saved)
+    return Array.isArray(saved) && saved.length > 0
+      ? saved
       : [
           {
             id: 1,
@@ -282,13 +239,6 @@ function PortfolioCanvas({
           },
         ];
   });
-
-  useEffect(() => {
-    localStorage.setItem(
-      "projects",
-      JSON.stringify(projects)
-    );
-  }, [projects]);
 
   const addProject = () => {
     setProjects((currentProjects) => [
@@ -310,10 +260,10 @@ function PortfolioCanvas({
   // =========================
 
   const [experiences, setExperiences] = useState(() => {
-    const saved = localStorage.getItem("experiences");
+    const saved = initialContent?.experiences;
 
-    return saved
-      ? JSON.parse(saved)
+    return Array.isArray(saved) && saved.length > 0
+      ? saved
       : [
           {
             id: 1,
@@ -325,13 +275,6 @@ function PortfolioCanvas({
           },
         ];
   });
-
-  useEffect(() => {
-    localStorage.setItem(
-      "experiences",
-      JSON.stringify(experiences)
-    );
-  }, [experiences]);
 
   const addExperience = () => {
     setExperiences((currentExperiences) => [
@@ -353,10 +296,10 @@ function PortfolioCanvas({
   // =========================
 
   const [education, setEducation] = useState(() => {
-    const saved = localStorage.getItem("education");
+    const saved = initialContent?.education;
 
-    return saved
-      ? JSON.parse(saved)
+    return Array.isArray(saved) && saved.length > 0
+      ? saved
       : [
           {
             id: 1,
@@ -367,13 +310,6 @@ function PortfolioCanvas({
           },
         ];
   });
-
-  useEffect(() => {
-    localStorage.setItem(
-      "education",
-      JSON.stringify(education)
-    );
-  }, [education]);
 
   const addEducation = () => {
     setEducation((currentEducation) => [
@@ -388,6 +324,39 @@ function PortfolioCanvas({
     ]);
     onDirty?.();
   };
+
+  useEffect(() => {
+    onContentChange?.({
+      profileName,
+      profileTitle,
+      profileImage: profileImage || "",
+      aboutHeading,
+      aboutText,
+      contactEmail,
+      contactPhone,
+      contactGithub,
+      contactLinkedin,
+      skills,
+      projects,
+      experiences,
+      education,
+    });
+  }, [
+    onContentChange,
+    profileName,
+    profileTitle,
+    profileImage,
+    aboutHeading,
+    aboutText,
+    contactEmail,
+    contactPhone,
+    contactGithub,
+    contactLinkedin,
+    skills,
+    projects,
+    experiences,
+    education,
+  ]);
 
   // =========================
   // DELETE BLOCK

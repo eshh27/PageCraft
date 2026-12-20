@@ -1,6 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Globe, LayoutTemplate, Redo2, Undo2 } from "lucide-react";
-import { fetchPortfolios, fetchPortfolioById, createPortfolio, updatePortfolio,  publishPortfolioApi } from "./services/portfolioApi";
+import {
+  fetchPortfolios,
+  fetchPortfolioById,
+  createPortfolio,
+  updatePortfolio,
+  publishPortfolioApi,
+  fetchSettingsApi,
+} from "./services/portfolioApi";
 import "./App.css";
 
 import LeftSidebar from "./components/LeftSidebar";
@@ -21,12 +28,7 @@ import Dashboard from "./pages/Dashboard";
 
 import { jsPDF } from "jspdf";
 import html2canvas from "html2canvas";
-import {
-  getSettings,
-  getPortfolios,
-  mergeViewStats,
-  saveOrUpdatePortfolio,
-} from "./utils/portfolioStore";
+import { DEFAULT_SETTINGS } from "./utils/portfolioStore";
 
 const DEFAULT_SOCIALS = {
   github: "",
@@ -34,6 +36,22 @@ const DEFAULT_SOCIALS = {
   website: "",
   email: "",
   phone: "",
+};
+
+const EMPTY_CONTENT = {
+  profileName: "",
+  profileTitle: "",
+  profileImage: "",
+  aboutHeading: "About Me",
+  aboutText: "",
+  contactEmail: "",
+  contactPhone: "",
+  contactGithub: "",
+  contactLinkedin: "",
+  skills: [],
+  projects: [],
+  experiences: [],
+  education: [],
 };
 
 function App() {
@@ -53,9 +71,16 @@ function App() {
   });
 
   const [portfolioName, setPortfolioName] = useState("My Dev Portfolio");
-  const [portfolios, setPortfolios] = useState(() => getPortfolios());
+  const [portfolios, setPortfolios] = useState([]);
   const [blocks, setBlocks] = useState([]);
   const [selectedBlockId, setSelectedBlockId] = useState(null);
+  const [content, setContent] = useState(EMPTY_CONTENT);
+  const contentRef = useRef(EMPTY_CONTENT);
+  const [activePortfolioId, setActivePortfolioId] = useState(() =>
+    new URLSearchParams(window.location.search).get("portfolioId")
+  );
+  const hasEditedRef = useRef(false);
+  const isSavingRef = useRef(false);
 
   const [previewMode, setPreviewMode] = useState(false);
   const [published, setPublished] = useState(false);
@@ -70,57 +95,52 @@ function App() {
   const [historyIndex, setHistoryIndex] = useState(-1);
   const isRestoringRef = useRef(false);
 
-  const markUnsaved = () => {
+  const markUnsaved = useCallback(() => {
+    hasEditedRef.current = true;
     setSaveStatus("Unsaved");
-  };
+  }, []);
 
-useEffect(() => {
-  if (!localStorage.getItem("token")) return;
+  const handleContentChange = useCallback((nextContent) => {
+    contentRef.current = nextContent;
+    setContent(nextContent);
+  }, []);
 
-  const syncPortfolios = () => {
-    fetchPortfolios()
-      .then((data) => {
-        setPortfolios(mergeViewStats(data));
-      })
-      .catch((error) => {
-        console.error("Failed to load MongoDB portfolios:", error);
-        setPortfolios((prev) => mergeViewStats(prev));
-      });
-  };
+  useEffect(() => {
+    if (!localStorage.getItem("token")) return;
 
-  syncPortfolios();
+    const syncPortfolios = () => {
+      fetchPortfolios()
+        .then((data) => {
+          setPortfolios(data);
+        })
+        .catch((error) => {
+          console.error("Failed to load MongoDB portfolios:", error);
+        });
+    };
 
-  const handleStorage = (event) => {
-    if (event.key === "pagecraft_view_stats" || event.key === "pagecraft_portfolios") {
-      setPortfolios((prev) => mergeViewStats(prev));
-    }
-  };
-
-  const handlePageShow = () => {
-    setPortfolios((prev) => mergeViewStats(prev));
     syncPortfolios();
-  };
 
-  const handleVisibilityOrFocus = () => {
-    if (document.visibilityState === "hidden") return;
-    setPortfolios((prev) => mergeViewStats(prev));
-    syncPortfolios();
-  };
+    const handlePageShow = () => {
+      syncPortfolios();
+    };
 
-  window.addEventListener("storage", handleStorage);
-  window.addEventListener("pageshow", handlePageShow);
-  window.addEventListener("focus", handleVisibilityOrFocus);
-  document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "hidden") return;
+      syncPortfolios();
+    };
 
-  return () => {
-    window.removeEventListener("storage", handleStorage);
-    window.removeEventListener("pageshow", handlePageShow);
-    window.removeEventListener("focus", handleVisibilityOrFocus);
-    document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
-  };
-}, []);
+    window.addEventListener("pageshow", handlePageShow);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
 
-  // Check if user clicked EDIT from My Portfolios
+    return () => {
+      window.removeEventListener("pageshow", handlePageShow);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+    };
+  }, []);
+
+  // Check if user clicked EDIT from My Portfolios or Dashboard
   const editMode =
     new URLSearchParams(window.location.search).get("edit") === "true";
 
@@ -129,160 +149,143 @@ useEffect(() => {
   // --------------------------------
   useEffect(() => {
     const loadData = async () => {
-  try {
-    if (editMode) {
-      const portfolioId = new URLSearchParams(window.location.search).get("portfolioId");
+      try {
+        if (editMode) {
+          const portfolioId = new URLSearchParams(window.location.search).get("portfolioId");
 
-      const data = await fetchPortfolioById(portfolioId);
+          const data = portfolioId ? await fetchPortfolioById(portfolioId) : null;
 
-      if (data) {
+          if (data) {
+            setActivePortfolioId(data.id || portfolioId);
+            const loadedBlocks = data.blocks || [];
+            const loadedTheme = data.theme || "alabaster";
+            const loadedFont = data.font || "inter";
+            const loadedAccent = data.accentColor || "#18181b";
+            const loadedLayout = data.layout || "standard";
+            const loadedSpacing = data.spacing || "normal";
+            const loadedBg = data.background || "#ffffff";
+            const loadedName = data.portfolioName || data.title || data.name || "My Dev Portfolio";
+            const loadedSocials = data.socialLinks || { ...DEFAULT_SOCIALS };
+            const loadedContent = {
+              profileName: data.profileName || "",
+              profileTitle: data.profileTitle || "",
+              profileImage: data.profileImage || "",
+              aboutHeading: data.aboutHeading || "About Me",
+              aboutText: data.aboutText || "",
+              contactEmail: data.contactEmail || "",
+              contactPhone: data.contactPhone || "",
+              contactGithub: data.contactGithub ?? loadedSocials.github ?? "",
+              contactLinkedin: data.contactLinkedin ?? loadedSocials.linkedin ?? "",
+              skills: Array.isArray(data.skills) ? data.skills : [],
+              projects: Array.isArray(data.projects) ? data.projects : [],
+              experiences: Array.isArray(data.experiences) ? data.experiences : [],
+              education: Array.isArray(data.education) ? data.education : [],
+            };
 
-        const loadedBlocks = data.blocks || [];
-        const loadedTheme = data.theme || "alabaster";
-        const loadedFont = data.font || "inter";
-        const loadedAccent = data.accentColor || "#18181b";
-        const loadedLayout = data.layout || "standard";
-        const loadedSpacing = data.spacing || "normal";
-        const loadedBg = data.background || "#ffffff";
-        const loadedName = data.portfolioName || data.name || "My Dev Portfolio";
-        const loadedSocials = data.socialLinks || {
-          github: "",
-          linkedin: "",
-          website: "",
-          email: "",
-          phone: "",
-        };
+            isRestoringRef.current = true;
+            hasEditedRef.current = false;
+            contentRef.current = loadedContent;
+            setContent(loadedContent);
+            setPortfolioName(loadedName);
+            setBlocks(loadedBlocks);
+            setTheme(loadedTheme);
+            setFont(loadedFont);
+            setAccentColor(loadedAccent);
+            setLayout(loadedLayout);
+            setSpacing(loadedSpacing);
+            setBackground(loadedBg);
+            setSocialLinks(loadedSocials);
+            if (data.slug) setPublishedSlug(data.slug);
+            setSaveStatus("Saved");
 
-        isRestoringRef.current = true;
-        setPortfolioName(loadedName);
-        setBlocks(loadedBlocks);
-        setTheme(loadedTheme);
-        setFont(loadedFont);
-        setAccentColor(loadedAccent);
-        setLayout(loadedLayout);
-        setSpacing(loadedSpacing);
-        setBackground(loadedBg);
-        setSocialLinks(loadedSocials);
+            setHistory([
+              {
+                portfolioName: loadedName,
+                blocks: loadedBlocks,
+                theme: loadedTheme,
+                font: loadedFont,
+                accentColor: loadedAccent,
+                layout: loadedLayout,
+                spacing: loadedSpacing,
+                background: loadedBg,
+                socialLinks: loadedSocials,
+              },
+            ]);
+            setHistoryIndex(0);
+            setCanvasVersion((v) => v + 1);
+          }
+        } else {
+          const emptySocials = { ...DEFAULT_SOCIALS };
 
-        setHistory([
-          {
-            portfolioName: loadedName,
-            blocks: loadedBlocks,
-            theme: loadedTheme,
-            font: loadedFont,
-            accentColor: loadedAccent,
-            layout: loadedLayout,
-            spacing: loadedSpacing,
-            background: loadedBg,
-            socialLinks: loadedSocials,
-          },
-        ]);
-        setHistoryIndex(0);
+          let settings = { ...DEFAULT_SETTINGS };
+          if (localStorage.getItem("token")) {
+            try {
+              const remoteSettings = await fetchSettingsApi();
+              settings = { ...DEFAULT_SETTINGS, ...remoteSettings };
+            } catch {
+              /* fallback to default settings */
+            }
+          }
 
-        localStorage.setItem("profileName", data.profileName || "");
-        localStorage.setItem("profileTitle", data.profileTitle || "");
-        localStorage.setItem("profileImage", data.profileImage || "");
-        localStorage.setItem("aboutHeading", data.aboutHeading || "");
-        localStorage.setItem("aboutText", data.aboutText || "");
-        localStorage.setItem("contactEmail", data.contactEmail || "");
-        localStorage.setItem("contactPhone", data.contactPhone || "");
-        localStorage.setItem(
-          "contactGithub",
-          data.contactGithub ?? loadedSocials.github ?? ""
-        );
-        localStorage.setItem(
-          "contactLinkedin",
-          data.contactLinkedin ?? loadedSocials.linkedin ?? ""
-        );
-        localStorage.setItem("skills", JSON.stringify(data.skills || []));
-        localStorage.setItem("projects", JSON.stringify(data.projects || []));
-        localStorage.setItem(
-          "experiences",
-          JSON.stringify(data.experiences || [])
-        );
-        localStorage.setItem(
-          "education",
-          JSON.stringify(data.education || [])
-        );
-      }
-    } else {
-      
-      // NEW PORTFOLIO -> clear old editor content BEFORE Canvas renders
-      localStorage.removeItem("profileName");
-      localStorage.removeItem("profileTitle");
-      localStorage.removeItem("profileImage");
-      localStorage.removeItem("aboutHeading");
-      localStorage.removeItem("aboutText");
-      localStorage.removeItem("contactEmail");
-      localStorage.removeItem("contactPhone");
-      localStorage.removeItem("contactGithub");
-      localStorage.removeItem("contactLinkedin");
-      localStorage.removeItem("skills");
-      localStorage.removeItem("projects");
-      localStorage.removeItem("experiences");
-      localStorage.removeItem("education");
+          const newPortfolioName = "My Dev Portfolio";
+          const newTheme = settings.defaultTheme || "alabaster";
+          const newFont = settings.defaultFont || "inter";
+          const newLayout = settings.defaultLayout || "standard";
 
-      const emptySocials = {
-        github: "",
-        linkedin: "",
-        website: "",
-        email: "",
-        phone: "",
-      };
+          const selectedTheme =
+            THEME_PRESETS.find((preset) => preset.id === newTheme) ||
+            THEME_PRESETS[0];
 
-      const settings = getSettings();
+          const initialContent = {
+            ...EMPTY_CONTENT,
+            profileName: settings.name || "",
+            profileTitle: settings.role || "",
+            aboutText: settings.bio || "",
+            contactEmail: settings.email || "",
+          };
 
-const newPortfolioName = "My Dev Portfolio";
-const newTheme = settings.defaultTheme || "alabaster";
-const newFont = settings.defaultFont || "inter";
-const newLayout = settings.defaultLayout || "standard";
+          isRestoringRef.current = true;
+          hasEditedRef.current = false;
+          contentRef.current = initialContent;
+          setContent(initialContent);
+          setActivePortfolioId(null);
 
-const selectedTheme =
-  THEME_PRESETS.find((preset) => preset.id === newTheme) ||
-  THEME_PRESETS[0];
+          setPortfolioName(newPortfolioName);
+          setBlocks([]);
+          setTheme(newTheme);
+          setFont(newFont);
+          setAccentColor(selectedTheme.accent);
+          setLayout(newLayout);
+          setSpacing("normal");
+          setBackground(selectedTheme.bg);
+          setSocialLinks(emptySocials);
 
-localStorage.setItem("profileName", settings.name || "");
-localStorage.setItem("profileTitle", settings.role || "");
-localStorage.setItem("aboutText", settings.bio || "");
-localStorage.setItem("contactEmail", settings.email || "");
+          setHistory([
+            {
+              portfolioName: newPortfolioName,
+              blocks: [],
+              theme: newTheme,
+              font: newFont,
+              accentColor: selectedTheme.accent,
+              layout: newLayout,
+              spacing: "normal",
+              background: selectedTheme.bg,
+              socialLinks: emptySocials,
+            },
+          ]);
 
-isRestoringRef.current = true;
-
-setPortfolioName(newPortfolioName);
-setBlocks([]);
-setTheme(newTheme);
-setFont(newFont);
-setAccentColor(selectedTheme.accent);
-setLayout(newLayout);
-setSpacing("normal");
-setBackground(selectedTheme.bg);
-setSocialLinks(emptySocials);
-
-setHistory([
-  {
-    portfolioName: newPortfolioName,
-    blocks: [],
-    theme: newTheme,
-    font: newFont,
-    accentColor: selectedTheme.accent,
-    layout: newLayout,
-    spacing: "normal",
-    background: selectedTheme.bg,
-    socialLinks: emptySocials,
-  },
-]);
-
-setHistoryIndex(0);
-    }
+          setHistoryIndex(0);
+          setCanvasVersion((v) => v + 1);
+        }
       } catch (error) {
-      console.error("Failed to load portfolio:", error);
-    } finally {
-      setIsLoaded(true);
-    }
-  };
+        console.error("Failed to load portfolio:", error);
+      } finally {
+        setIsLoaded(true);
+      }
+    };
 
-  loadData();
-}, [editMode]);
+    loadData();
+  }, [editMode]);
   // --------------------------------
   // HISTORY (UNDO / REDO)
   // --------------------------------
@@ -375,21 +378,18 @@ setHistoryIndex(0);
       { id: base + 7, type: "Contact" },
     ];
 
-    localStorage.setItem("profileName", "Alex Rivera");
-    localStorage.setItem("profileTitle", "Full-Stack Product Engineer");
-    localStorage.removeItem("profileImage");
-    localStorage.setItem("aboutHeading", "About Me");
-    localStorage.setItem(
-      "aboutText",
-      "I design and build fast, accessible web applications with clean architecture and thoughtful UX. Over the past 4 years I've shipped developer tools, design systems, and SaaS dashboards from 0 to 1."
-    );
-    localStorage.setItem("contactEmail", "alex.rivera@example.com");
-    localStorage.setItem("contactPhone", "+1 (415) 890-4312");
-    localStorage.setItem("contactGithub", "github.com/alexrivera");
-    localStorage.setItem("contactLinkedin", "linkedin.com/in/alexrivera");
-    localStorage.setItem(
-      "skills",
-      JSON.stringify([
+    const starterContent = {
+      profileName: "Alex Rivera",
+      profileTitle: "Full-Stack Product Engineer",
+      profileImage: "",
+      aboutHeading: "About Me",
+      aboutText:
+        "I design and build fast, accessible web applications with clean architecture and thoughtful UX. Over the past 4 years I've shipped developer tools, design systems, and SaaS dashboards from 0 to 1.",
+      contactEmail: "alex.rivera@example.com",
+      contactPhone: "+1 (415) 890-4312",
+      contactGithub: "github.com/alexrivera",
+      contactLinkedin: "linkedin.com/in/alexrivera",
+      skills: [
         "React",
         "TypeScript",
         "Node.js",
@@ -397,11 +397,8 @@ setHistoryIndex(0);
         "PostgreSQL",
         "Tailwind CSS",
         "Figma",
-      ])
-    );
-    localStorage.setItem(
-      "projects",
-      JSON.stringify([
+      ],
+      projects: [
         {
           id: base + 101,
           title: "Pulse Analytics",
@@ -418,11 +415,8 @@ setHistoryIndex(0);
           tags: ["Node.js", "Docker", "CLI"],
           link: "https://github.com/alexrivera/dockyard",
         },
-      ])
-    );
-    localStorage.setItem(
-      "experiences",
-      JSON.stringify([
+      ],
+      experiences: [
         {
           id: base + 201,
           title: "Senior Frontend Engineer",
@@ -437,19 +431,19 @@ setHistoryIndex(0);
           summary:
             "Built billing, usage metering, and collaborative workspace APIs serving 12,000+ monthly active teams.",
         },
-      ])
-    );
-    localStorage.setItem(
-      "education",
-      JSON.stringify([
+      ],
+      education: [
         {
           id: base + 301,
           degree: "B.S. in Computer Science",
           details: "University of Washington · 2017 — 2021",
           summary: "Focus in Human-Computer Interaction and Distributed Systems.",
         },
-      ])
-    );
+      ],
+    };
+
+    contentRef.current = starterContent;
+    setContent(starterContent);
 
     setSocialLinks({
       github: "https://github.com/alexrivera",
@@ -468,7 +462,7 @@ setHistoryIndex(0);
 
   const handleUseTemplate = (template) => {
     const config = template.config;
-    const content = config.content;
+    const templateContent = config.content;
     const base = Date.now();
 
     const newBlocks = config.blocks.map((type, index) => ({
@@ -486,23 +480,28 @@ setHistoryIndex(0);
     setSocialLinks(config.socialLinks);
 
     // Apply portfolio content
-    setPortfolioName(`${content.profileName} Portfolio`);
+    setPortfolioName(`${templateContent.profileName} Portfolio`);
     setBlocks(newBlocks);
 
-    // Store content for PortfolioCanvas
-    localStorage.setItem("profileName", content.profileName || "");
-    localStorage.setItem("profileTitle", content.profileTitle || "");
-    localStorage.removeItem("profileImage");
-    localStorage.setItem("aboutHeading", content.aboutHeading || "");
-    localStorage.setItem("aboutText", content.aboutText || "");
-    localStorage.setItem("skills", JSON.stringify(content.skills || []));
-    localStorage.setItem("projects", JSON.stringify(content.projects || []));
-    localStorage.setItem("experiences", JSON.stringify(content.experiences || []));
-    localStorage.setItem("education", JSON.stringify(content.education || []));
-    localStorage.setItem("contactEmail", content.contactEmail || "");
-    localStorage.setItem("contactPhone", content.contactPhone || "");
-    localStorage.setItem("contactGithub", config.socialLinks.github || "");
-    localStorage.setItem("contactLinkedin", config.socialLinks.linkedin || "");
+    const nextContent = {
+      profileName: templateContent.profileName || "",
+      profileTitle: templateContent.profileTitle || "",
+      profileImage: "",
+      aboutHeading: templateContent.aboutHeading || "About Me",
+      aboutText: templateContent.aboutText || "",
+      skills: templateContent.skills || [],
+      projects: templateContent.projects || [],
+      experiences: templateContent.experiences || [],
+      education: templateContent.education || [],
+      contactEmail: templateContent.contactEmail || "",
+      contactPhone: templateContent.contactPhone || "",
+      contactGithub: config.socialLinks.github || "",
+      contactLinkedin: config.socialLinks.linkedin || "",
+    };
+
+    contentRef.current = nextContent;
+    setContent(nextContent);
+    setActivePortfolioId(null);
 
     setCanvasVersion((v) => v + 1);
     markUnsaved();
@@ -571,7 +570,8 @@ setHistoryIndex(0);
   // GET PORTFOLIO DATA
   // --------------------------------
 
-  const getPortfolioData = () => {
+  const getPortfolioData = useCallback(() => {
+    const c = contentRef.current || EMPTY_CONTENT;
     return {
       portfolioName,
       blocks,
@@ -582,51 +582,104 @@ setHistoryIndex(0);
       spacing,
       background,
       socialLinks,
-
-      profileName:
-        localStorage.getItem("profileName") || "",
-
-      profileTitle:
-        localStorage.getItem("profileTitle") || "",
-
-      profileImage:
-        localStorage.getItem("profileImage") || "",
-
-      aboutHeading:
-        localStorage.getItem("aboutHeading") || "",
-
-      aboutText:
-        localStorage.getItem("aboutText") || "",
-
-      contactEmail:
-        localStorage.getItem("contactEmail") || "",
-
-      contactPhone:
-        localStorage.getItem("contactPhone") || "",
-
-      contactGithub:
-        localStorage.getItem("contactGithub") || "",
-
-      contactLinkedin:
-        localStorage.getItem("contactLinkedin") || "",
-
-      skills: JSON.parse(
-        localStorage.getItem("skills") || "[]"
-      ),
-
-      projects: JSON.parse(
-        localStorage.getItem("projects") || "[]"
-      ),
-
-      experiences: JSON.parse(
-        localStorage.getItem("experiences") || "[]"
-      ),
-
-      education: JSON.parse(
-        localStorage.getItem("education") || "[]"
-      ),
+      profileName: c.profileName || "",
+      profileTitle: c.profileTitle || "",
+      profileImage: c.profileImage || "",
+      aboutHeading: c.aboutHeading || "About Me",
+      aboutText: c.aboutText || "",
+      contactEmail: c.contactEmail || "",
+      contactPhone: c.contactPhone || "",
+      contactGithub: c.contactGithub || "",
+      contactLinkedin: c.contactLinkedin || "",
+      skills: Array.isArray(c.skills) ? c.skills : [],
+      projects: Array.isArray(c.projects) ? c.projects : [],
+      experiences: Array.isArray(c.experiences) ? c.experiences : [],
+      education: Array.isArray(c.education) ? c.education : [],
     };
-  };
+  }, [
+    portfolioName,
+    blocks,
+    theme,
+    font,
+    accentColor,
+    layout,
+    spacing,
+    background,
+    socialLinks,
+  ]);
+
+  // --------------------------------
+  // AUTO-SAVE DRAFT TO MONGODB
+  // --------------------------------
+
+  const saveDraftToMongo = useCallback(async () => {
+    if (!localStorage.getItem("token") || isSavingRef.current) return null;
+    isSavingRef.current = true;
+    try {
+      setSaveStatus("Saving...");
+      const portfolioData = getPortfolioData();
+      const displayName =
+        portfolioName.trim() ||
+        (portfolioData.profileName || "").trim() ||
+        "Untitled Portfolio";
+
+      const payload = {
+        ...portfolioData,
+        title: displayName,
+        name: displayName,
+      };
+
+      const targetId =
+        activePortfolioId ||
+        new URLSearchParams(window.location.search).get("portfolioId");
+
+      let saved;
+      if (targetId) {
+        saved = await updatePortfolio(targetId, payload);
+      } else {
+        saved = await createPortfolio(payload);
+        if (saved?.id) {
+          setActivePortfolioId(saved.id);
+          window.history.replaceState(
+            {},
+            "",
+            `/editor?edit=true&portfolioId=${encodeURIComponent(saved.id)}`
+          );
+        }
+      }
+
+      hasEditedRef.current = false;
+      setSaveStatus("Saved");
+      fetchPortfolios()
+        .then((list) => setPortfolios(list))
+        .catch(() => {});
+      return saved;
+    } catch (error) {
+      console.error("Failed to save draft to MongoDB:", error);
+      setSaveStatus("Unsaved");
+      return null;
+    } finally {
+      isSavingRef.current = false;
+    }
+  }, [activePortfolioId, getPortfolioData, portfolioName]);
+
+  useEffect(() => {
+    if (
+      !isLoaded ||
+      !hasEditedRef.current ||
+      saveStatus !== "Unsaved" ||
+      window.location.pathname !== "/editor" ||
+      !localStorage.getItem("token")
+    ) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      saveDraftToMongo();
+    }, 1000);
+
+    return () => clearTimeout(timer);
+  }, [isLoaded, saveStatus, content, portfolioName, blocks, theme, font, accentColor, layout, spacing, background, socialLinks, saveDraftToMongo]);
 
   // --------------------------------
   // PUBLISH
@@ -638,135 +691,73 @@ setHistoryIndex(0);
 
       const portfolioData = getPortfolioData();
 
-      localStorage.setItem(
-        "portfolioData",
-        JSON.stringify(portfolioData)
-      );
-
       const portfolioElement = document.querySelector(
-  ".canvas-area .portfolio-page"
-);
+        ".canvas-area .portfolio-page"
+      );
 
       let previewImage = "";
 
       if (portfolioElement) {
-        console.log("PORTFOLIO ELEMENT FOUND");
-        const canvas = await html2canvas(
-          portfolioElement,
-          {
-            scale: 1,
-            useCORS: true,
-            backgroundColor: background.startsWith("#") ? background : "#f8fafc",
+        const canvas = await html2canvas(portfolioElement, {
+          scale: 1,
+          useCORS: true,
+          backgroundColor: background.startsWith("#") ? background : "#f8fafc",
+          ignoreElements: (element) =>
+            element.classList.contains("delete-block-button") ||
+            element.classList.contains("add-block-button"),
+        });
 
-            ignoreElements: (element) =>
-              element.classList.contains(
-                "delete-block-button"
-              ) ||
-              element.classList.contains(
-                "add-block-button"
-              ),
-          }
-        );
-
-        previewImage =
-          canvas.toDataURL("image/png");
-
-        localStorage.setItem(
-          "portfolioPreview",
-          previewImage
-        );
+        previewImage = canvas.toDataURL("image/png");
       }
 
-      // ---- Save to published portfolios list ----
-      const profileName = localStorage.getItem("profileName") || "";
       const displayName =
-        portfolioName.trim() || profileName.trim() || "Untitled Portfolio";
-      const existing = JSON.parse(localStorage.getItem("publishedPortfolios") || "[]");
+        portfolioName.trim() ||
+        (portfolioData.profileName || "").trim() ||
+        "Untitled Portfolio";
 
-      const makeSlug = (title, idStr) => {
-        const base = (title || "")
-          .toLowerCase()
-          .trim()
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-+|-+$/g, "");
-        return base ? `${base}-${idStr.slice(-4)}` : `portfolio-${idStr}`;
-      };
-
-      const editId = new URLSearchParams(window.location.search).get("portfolioId");
+      const editId =
+        activePortfolioId ||
+        new URLSearchParams(window.location.search).get("portfolioId");
 
       let portfolioId = editId;
 
-const portfolioPayload = {
-  ...portfolioData,
-  title: displayName,
-  name: displayName,
-  preview: previewImage,
-};
-
-if (editId) {
-  await updatePortfolio(editId, portfolioPayload);
-} else {
-  const result = await createPortfolio(portfolioPayload);
-  portfolioId = result.portfolioId;
-}
-
-if (!portfolioId) {
-  throw new Error("Portfolio ID was not received from MongoDB");
-}
-
-await publishPortfolioApi(portfolioId);
-const updatedPortfolios = await fetchPortfolios();
-setPortfolios(mergeViewStats(updatedPortfolios));
-      let finalSlug = "";
+      const portfolioPayload = {
+        ...portfolioData,
+        title: displayName,
+        name: displayName,
+        preview: previewImage,
+      };
 
       if (editId) {
-        const idx = existing.findIndex((p) => p.id === editId);
-        if (idx !== -1) {
-          finalSlug =
-            existing[idx].slug || makeSlug(displayName, editId);
-          existing[idx] = {
-            ...existing[idx],
-            ...portfolioData,
-            slug: finalSlug,
-            preview: previewImage,
-            publishedAt: new Date().toISOString(),
-            name: displayName,
-          };
-        } else {
-          finalSlug = makeSlug(displayName, editId);
-          existing.push({
-            id: editId,
-            slug: finalSlug,
-            ...portfolioData,
-            preview: previewImage,
-            publishedAt: new Date().toISOString(),
-            name: displayName,
-          });
-        }
+        await updatePortfolio(editId, portfolioPayload);
       } else {
-        const newId = portfolioId;
-        finalSlug = makeSlug(displayName, newId);
-        existing.push({
-          id: newId,
-          slug: finalSlug,
-          ...portfolioData,
-          preview: previewImage,
-          publishedAt: new Date().toISOString(),
-          name: displayName,
-        });
+        const result = await createPortfolio(portfolioPayload);
+        portfolioId = result.id || result.portfolioId;
+        if (portfolioId) {
+          setActivePortfolioId(portfolioId);
+          window.history.replaceState(
+            {},
+            "",
+            `/editor?edit=true&portfolioId=${encodeURIComponent(portfolioId)}`
+          );
+        }
       }
 
-      localStorage.setItem("publishedPortfolios", JSON.stringify(existing));
-      setPublishedSlug(finalSlug);
-      // -------------------------------------------
+      if (!portfolioId) {
+        throw new Error("Portfolio ID was not received from MongoDB");
+      }
 
+      const publishedDoc = await publishPortfolioApi(portfolioId);
+      const updatedPortfolios = await fetchPortfolios();
+      setPortfolios(updatedPortfolios);
+
+      hasEditedRef.current = false;
+      setPublishedSlug(publishedDoc?.slug || portfolioId);
       setPublished(true);
       setSaveStatus("Saved");
     } catch (error) {
-      console.error(
-        "Failed to publish portfolio:",
-        error
-      );
+      console.error("Failed to publish portfolio:", error);
+      setSaveStatus("Unsaved");
     }
   };
 
@@ -933,19 +924,23 @@ if (path === "/dashboard") {
       onPortfoliosChange={(updated) => setPortfolios(updated)}
       onCreateNew={() => setPage("editor")}
       onEditPortfolio={(portfolio) => {
-  window.location.href = `/editor?edit=true&portfolioId=${portfolio.id}`;
-}}
+        window.location.href = `/editor?edit=true&portfolioId=${encodeURIComponent(portfolio.id)}`;
+      }}
       onViewPortfolio={(portfolio) => {
-        localStorage.setItem("viewPortfolioData", JSON.stringify(portfolio));
         window.location.href = `/p/${encodeURIComponent(portfolio.slug || portfolio.id)}`;
       }}
-onCopyShareUrl={(portfolio) => {
-  const shareUrl = `${window.location.origin}/p/${portfolio.slug}`;
-  navigator.clipboard.writeText(shareUrl);
-}}
-onNotify={(message) => {
-  alert(message);
-}}
+      onCopyShareUrl={(portfolioOrId) => {
+        const target =
+          typeof portfolioOrId === "string"
+            ? portfolios.find((p) => p.id === portfolioOrId)
+            : portfolioOrId;
+        const shareSlug = target?.slug || target?.id || portfolioOrId;
+        const shareUrl = `${window.location.origin}/p/${encodeURIComponent(shareSlug)}`;
+        navigator.clipboard.writeText(shareUrl);
+      }}
+      onNotify={(message) => {
+        alert(message);
+      }}
     />
   );
 }
@@ -964,7 +959,12 @@ onNotify={(message) => {
   }
 
   if (path === "/settings") {
-    return <Settings setPage={setPage} />;
+    return (
+      <Settings
+        setPage={setPage}
+        onPortfoliosChange={(updated) => setPortfolios(updated)}
+      />
+    );
   }
 
   if (path === "/published-portfolios") {
@@ -1013,6 +1013,7 @@ onNotify={(message) => {
 </div>
 
         <PortfolioCanvas
+          key={`preview-${canvasVersion}`}
           blocks={blocks}
           addBlock={addBlock}
           moveBlock={moveBlock}
@@ -1027,6 +1028,7 @@ onNotify={(message) => {
           background={background}
           socialLinks={socialLinks}
           previewMode={true}
+          initialContent={content}
         />
 
       </div>
@@ -1043,8 +1045,10 @@ onNotify={(message) => {
       <header className="topbar">
         <button
           className="back-dashboard-button"
-          onClick={() => {
-            setPortfolios(getPortfolios());
+          onClick={async () => {
+            if (hasEditedRef.current && saveStatus === "Unsaved") {
+              await saveDraftToMongo();
+            }
             setPage("dashboard");
           }}
         >
@@ -1187,6 +1191,8 @@ onNotify={(message) => {
             previewMode={false}
             onDirty={markUnsaved}
             onLoadStarter={loadStarterTemplate}
+            initialContent={content}
+            onContentChange={handleContentChange}
           />
 
         </div>

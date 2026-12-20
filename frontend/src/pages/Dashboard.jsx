@@ -3,13 +3,15 @@ import { ArrowRight, LayoutGrid, MoreVertical, Plus, Sparkles } from "lucide-rea
 import Sidebar from "../components/dashboard/Sidebar";
 import Topbar from "../components/dashboard/Topbar";
 import {
-  deletePortfolio,
-  duplicatePortfolio,
   formatRelativeTime,
   getDashboardAnalytics,
   getThemePreviewClass,
-  togglePortfolioStatus,
 } from "../utils/portfolioStore";
+import {
+  deletePortfolioApi,
+  duplicatePortfolioApi,
+  togglePortfolioStatusApi,
+} from "../services/portfolioApi";
 import "../styles/dashboard/Dashboard.css";
 
 function Dashboard({
@@ -60,34 +62,50 @@ function Dashboard({
     0
   );
 
-  const handleToggleStatus = (id) => {
-    const updated = togglePortfolioStatus(id);
-    onPortfoliosChange(updated);
-    setOpenMenuId(null);
-    const target = updated.find((p) => p.id === id);
-    if (target?.status === "Published") {
-      onNotify?.(`Published "${target.title}".`, {
-        label: "Copy Link",
-        onClick: () => onCopyShareUrl?.(target.id),
-      });
-    } else if (target) {
-      onNotify?.(`Moved "${target.title}" to Drafts.`);
+  const handleToggleStatus = async (id) => {
+    try {
+      const target = await togglePortfolioStatusApi(id);
+      const updated = portfolios.map((p) => (p.id === id ? target : p));
+      onPortfoliosChange(updated);
+      setOpenMenuId(null);
+      if (target?.status === "Published") {
+        onNotify?.(`Published "${target.title}".`, {
+          label: "Copy Link",
+          onClick: () => onCopyShareUrl?.(target),
+        });
+      } else if (target) {
+        onNotify?.(`Moved "${target.title}" to Drafts.`);
+      }
+    } catch (error) {
+      console.error("Failed to toggle status:", error);
+      onNotify?.("Failed to update portfolio status.");
     }
   };
 
-  const handleDuplicate = (id) => {
-    const updated = duplicatePortfolio(id);
-    onPortfoliosChange(updated);
-    setOpenMenuId(null);
-    onNotify?.("Portfolio duplicated.");
+  const handleDuplicate = async (id) => {
+    try {
+      const copy = await duplicatePortfolioApi(id);
+      onPortfoliosChange([copy, ...portfolios]);
+      setOpenMenuId(null);
+      onNotify?.("Portfolio duplicated.");
+    } catch (error) {
+      console.error("Failed to duplicate portfolio:", error);
+      onNotify?.("Failed to duplicate portfolio.");
+    }
   };
 
-  const handleDelete = (id, title) => {
+  const handleDelete = async (id, title) => {
     if (!window.confirm(`Delete "${title}"?`)) return;
-    const updated = deletePortfolio(id);
-    onPortfoliosChange(updated);
-    setOpenMenuId(null);
-    onNotify?.(`Deleted "${title}".`);
+    try {
+      await deletePortfolioApi(id);
+      const updated = portfolios.filter((p) => p.id !== id);
+      onPortfoliosChange(updated);
+      setOpenMenuId(null);
+      onNotify?.(`Deleted "${title}".`);
+    } catch (error) {
+      console.error("Failed to delete portfolio:", error);
+      onNotify?.("Failed to delete portfolio.");
+    }
   };
 
   return (
